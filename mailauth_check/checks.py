@@ -27,6 +27,10 @@ _DMARC_START_RE = re.compile(r"^v\s*=\s*DMARC1\s*(;|$)", re.IGNORECASE)
 _ALL_RE = re.compile(r"^[+?~-]?all$", re.IGNORECASE)
 
 
+class DnsLookupError(RuntimeError):
+    """Le DNS n'a pas pu répondre (timeout, serveurs injoignables) : on ne sait PAS si l'enregistrement existe."""
+
+
 @dataclass
 class Finding:
     severity: str  # "ok" | "info" | "warning" | "critical"
@@ -44,7 +48,12 @@ class CheckResult:
 
 
 def dns_txt_lookup(name: str) -> list[str]:
-    """Résout les enregistrements TXT de `name` ; liste vide si rien n'est publié."""
+    """Résout les enregistrements TXT de `name`.
+
+    Liste vide si le nom n'existe pas ou ne publie rien. Lève DnsLookupError si le
+    DNS ne répond pas : sans ça, une panne réseau serait rapportée à tort comme
+    « aucun SPF / aucun DMARC » (faux positif critique).
+    """
     import dns.exception  # importés ici : les tests n'ont pas besoin de dnspython
     import dns.resolver
 
@@ -53,13 +62,10 @@ def dns_txt_lookup(name: str) -> list[str]:
     resolver.lifetime = 3.0
     try:
         answers = resolver.resolve(name, "TXT")
-    except (
-        dns.resolver.NXDOMAIN,
-        dns.resolver.NoAnswer,
-        dns.resolver.NoNameservers,
-        dns.exception.Timeout,
-    ):
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
         return []
+    except (dns.resolver.NoNameservers, dns.exception.Timeout) as exc:
+        raise DnsLookupError(f"résolution DNS impossible pour {name} : {exc.__class__.__name__}") from None
     return ["".join(part.decode("utf-8", "replace") for part in rdata.strings) for rdata in answers]
 
 
@@ -92,11 +98,15 @@ def _spf_lookups(domain: str, lookup: TxtLookup, chain: tuple[str, ...]) -> int:
     records = _spf_records(lookup(domain))
     if not records:
         return 0
+    tokens = records[0].split()[1:]
+    # RFC 7208 §6.1 : « redirect » est ignoré si l'enregistrement contient un mécanisme « all ».
+    has_all = any(_ALL_RE.match(t) for t in tokens)
     total = 0
-    for token in records[0].split()[1:]:
+    for token in tokens:
         mech = token.lstrip("+-~?").lower()
         if mech.startswith("redirect="):
-            total += 1 + _spf_lookups(mech.split("=", 1)[1], lookup, chain + (domain,))
+            if not has_all:
+                total += 1 + _spf_lookups(mech.split("=", 1)[1], lookup, chain + (domain,))
             continue
         name, _, target = mech.partition(":")
         name = name.split("/")[0]
@@ -189,11 +199,20 @@ def check_dmarc(domain: str, lookup: TxtLookup) -> CheckResult:
 def check_dkim(domain: str, lookup: TxtLookup, selectors: Optional[Sequence[str]] = None) -> CheckResult:
     result = CheckResult("DKIM")
     found: list[tuple[str, str]] = []
+    unanswered: list[str] = []
     for selector in selectors or COMMON_DKIM_SELECTORS:
-        for record in lookup(f"{selector}._domainkey.{domain}"):
+        try:
+            records = lookup(f"{selector}._domainkey.{domain}")
+        except DnsLookupError:
+            # Un sélecteur qui ne répond pas ne doit pas annuler tout le contrôle.
+            unanswered.append(selector)
+            continue
+        for record in records:
             if re.search(r"\bv=DKIM1\b", record, re.IGNORECASE) or re.search(r"\bp=", record):
                 found.append((selector, record))
                 break
+    if unanswered:
+        result.add("info", f"Sélecteur(s) non vérifié(s), DNS sans réponse : {', '.join(unanswered)}.")
     if not found:
         result.add("info", "Aucun sélecteur courant trouvé. Cela ne prouve pas l'absence de DKIM : le sélecteur peut porter un autre nom (option --selector).")
         return result
@@ -203,7 +222,8 @@ def check_dkim(domain: str, lookup: TxtLookup, selectors: Optional[Sequence[str]
         tags = _parse_tags(record)
         key = tags.get("p", "").replace(" ", "")
         if not key:
-            result.add("critical", f"Sélecteur « {selector} » : clé révoquée (p= vide).")
+            # RFC 6376 §3.6.1 : p= vide est la façon normale de retirer un ancien sélecteur.
+            result.add("info", f"Sélecteur « {selector} » : clé révoquée (p= vide), normal pour un ancien sélecteur retiré.")
             continue
         kind = tags.get("k", "rsa").lower()
         if kind != "rsa":
@@ -218,6 +238,8 @@ def check_dkim(domain: str, lookup: TxtLookup, selectors: Optional[Sequence[str]
             result.add("warning", f"Sélecteur « {selector} » : clé RSA probablement ≤ 1024 bits, à renouveler en 2048 bits.")
         else:
             result.add("ok", f"Sélecteur « {selector} » : clé RSA de taille correcte.")
+    if all(not _parse_tags(record).get("p", "").strip() for _, record in found):
+        result.add("warning", "Seules des clés révoquées ont été trouvées : aucune clé DKIM active parmi les sélecteurs testés.")
     return result
 
 

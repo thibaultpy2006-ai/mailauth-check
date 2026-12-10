@@ -1,5 +1,7 @@
 # mailauth-check
 
+[![tests](https://github.com/thibaultpy2006-ai/mailauth-check/actions/workflows/tests.yml/badge.svg)](https://github.com/thibaultpy2006-ai/mailauth-check/actions/workflows/tests.yml)
+
 A command-line tool that checks a domain's **SPF**, **DMARC** and **DKIM** configuration using only its public DNS records (TXT queries). No packet is sent to the domain's servers: the analysis is passive.
 
 ## What it checks
@@ -30,7 +32,7 @@ mailauth-check example.com --json
 
 Output levels: `[OK]`, `[INFO]`, `[WARN]`, `[CRIT]`.
 
-Exit code: `0` no critical issue, `1` at least one critical issue, `2` invalid domain. This makes it usable in continuous integration.
+Exit code: `0` no critical issue, `1` at least one critical issue, `2` invalid domain or DNS not answering (no verdict is given rather than a false "no SPF"). This makes it usable in continuous integration.
 
 ## Use as a library
 

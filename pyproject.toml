@@ -7,7 +7,7 @@ name = "mailauth-check"
 version = "0.1.0"
 description = "Contrôle passif de SPF, DMARC et DKIM à partir des enregistrements DNS publics."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = ["dnspython>=2.4"]
 keywords = ["spf", "dkim", "dmarc", "dns", "email-security", "easm"]

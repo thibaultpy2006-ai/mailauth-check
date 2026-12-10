@@ -4,7 +4,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
-from mailauth_check.checks import analyze, check_dkim, check_dmarc, check_spf, normalize_domain
+from mailauth_check.checks import DnsLookupError, analyze, check_dkim, check_dmarc, check_spf, normalize_domain
 from mailauth_check.cli import main
 
 
@@ -117,7 +117,8 @@ class DkimTests(unittest.TestCase):
         self.assertEqual(severities(result), ["warning"])
 
     def test_revoked_key(self):
-        self.assertEqual(severities(self.run_dkim("v=DKIM1; p=")), ["critical"])
+        # Révoquer un ancien sélecteur est normal ; c'est l'absence de toute clé active qui alerte.
+        self.assertEqual(severities(self.run_dkim("v=DKIM1; p=")), ["info", "warning"])
 
     def test_ed25519_key(self):
         result = self.run_dkim(f"v=DKIM1; k=ed25519; p={key_of(32)}")
@@ -144,6 +145,38 @@ class DomainTests(unittest.TestCase):
 
     def test_analyze_returns_three_checks(self):
         self.assertEqual([r.name for r in analyze("example.com", fake({}))], ["SPF", "DMARC", "DKIM"])
+
+
+class DnsFailureTests(unittest.TestCase):
+    """Une panne DNS ne doit jamais devenir un faux « aucun SPF / DMARC »."""
+
+    @staticmethod
+    def broken(names):
+        def lookup(name):
+            if name in names:
+                raise DnsLookupError(f"timeout pour {name}")
+            return []
+        return lookup
+
+    def test_spf_redirect_ignored_when_all_present(self):
+        # RFC 7208 §6.1 : avec « all », redirect n'est pas évalué, donc pas compté.
+        zone = {"example.com": ["v=spf1 " + " ".join(f"a:h{i}.example.com" for i in range(10))
+                                + " -all redirect=other.example.com"],
+                "other.example.com": ["v=spf1 include:x.example.com -all"]}
+        self.assertNotIn("critical", severities(check_spf("example.com", fake(zone))))
+
+    def test_dns_failure_on_domain_exits_2_without_verdict(self):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["example.com"], lookup=self.broken({"example.com"}))
+        self.assertEqual(code, 2)
+        self.assertNotIn("[CRIT]", out.getvalue())
+        self.assertIn("DNS", err.getvalue())
+
+    def test_dns_failure_on_one_dkim_selector_is_reported_not_fatal(self):
+        result = check_dkim("example.com", self.broken({"google._domainkey.example.com"}))
+        self.assertEqual(severities(result), ["info", "info"])
+        self.assertIn("google", result.findings[0].message)
 
 
 class CliTests(unittest.TestCase):

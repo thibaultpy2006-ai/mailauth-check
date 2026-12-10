@@ -7,7 +7,7 @@ import sys
 from dataclasses import asdict
 from typing import Optional, Sequence
 
-from .checks import COMMON_DKIM_SELECTORS, CheckResult, TxtLookup, analyze, dns_txt_lookup
+from .checks import COMMON_DKIM_SELECTORS, CheckResult, DnsLookupError, TxtLookup, analyze, dns_txt_lookup
 
 LABELS = {"ok": "[OK]  ", "info": "[INFO]", "warning": "[WARN]", "critical": "[CRIT]"}
 
@@ -38,7 +38,7 @@ def _print_text(domain: str, results: list[CheckResult]) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None, lookup: TxtLookup = dns_txt_lookup) -> int:
-    """Code de sortie : 0 = aucun problème critique, 1 = au moins un, 2 = domaine invalide."""
+    """Code de sortie : 0 = aucun problème critique, 1 = au moins un, 2 = domaine invalide ou DNS injoignable."""
     args = build_parser().parse_args(argv)
     selectors = None
     if args.selectors:
@@ -51,6 +51,11 @@ def main(argv: Optional[Sequence[str]] = None, lookup: TxtLookup = dns_txt_looku
             results = analyze(raw, lookup, selectors)
         except ValueError as exc:
             print(f"Erreur : {exc}", file=sys.stderr)
+            exit_code = 2
+            continue
+        except DnsLookupError as exc:
+            # Pas de verdict plutôt qu'un faux « critique » : l'absence d'enregistrement n'est pas prouvée.
+            print(f"Erreur DNS : {exc} (aucun verdict pour {raw})", file=sys.stderr)
             exit_code = 2
             continue
         report[raw] = [asdict(r) for r in results]
