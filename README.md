@@ -1,16 +1,16 @@
 # mailauth-check
 
-Outil en ligne de commande qui contrôle la configuration **SPF**, **DMARC** et **DKIM** d'un domaine, uniquement à partir de ses enregistrements DNS publics (requêtes TXT). Aucun paquet n'est envoyé vers les serveurs du domaine : l'analyse est passive.
+A command-line tool that checks a domain's **SPF**, **DMARC** and **DKIM** configuration using only its public DNS records (TXT queries). No packet is sent to the domain's servers: the analysis is passive.
 
-## Ce qui est vérifié
+## What it checks
 
-| Contrôle | Points examinés |
+| Check | What is examined |
 |---|---|
-| SPF | présence, enregistrement unique, qualificateur final (`-all`, `~all`, `?all`, `+all`), mécanisme `ptr`, nombre de requêtes DNS (limite de 10, RFC 7208) avec résolution récursive des `include` et `redirect`, protection contre les boucles |
-| DMARC | présence, politique (`none`, `quarantine`, `reject`), `pct`, `sp`, adresse de rapports `rua` |
-| DKIM | sélecteurs courants et sélecteurs fournis par l'utilisateur, clé révoquée, taille probable d'une clé RSA |
+| SPF | presence, single record, final qualifier (`-all`, `~all`, `?all`, `+all`), `ptr` mechanism, number of DNS lookups (limit of 10, RFC 7208) with recursive resolution of `include` and `redirect`, loop protection |
+| DMARC | presence, policy (`none`, `quarantine`, `reject`), `pct`, `sp`, `rua` reporting address |
+| DKIM | common selectors and user-supplied selectors, revoked key, likely size of an RSA key |
 
-Limite connue : le sélecteur DKIM ne peut pas être découvert depuis le DNS. Si aucun sélecteur courant ne répond, l'outil le signale comme information et non comme une erreur. Pour tester un sélecteur précis, utiliser `--selector`.
+Known limitation: a DKIM selector cannot be discovered from DNS. If no common selector answers, the tool reports it as information, not as an error. To test a specific selector, use `--selector`.
 
 ## Installation
 
@@ -20,7 +20,7 @@ cd mailauth-check
 python -m pip install .
 ```
 
-## Utilisation
+## Usage
 
 ```bash
 mailauth-check example.com
@@ -28,11 +28,11 @@ mailauth-check example.com example.org --selector prod2026
 mailauth-check example.com --json
 ```
 
-Niveaux affichés : `[OK]`, `[INFO]`, `[WARN]`, `[CRIT]`.
+Output levels: `[OK]`, `[INFO]`, `[WARN]`, `[CRIT]`.
 
-Code de sortie : `0` aucun problème critique, `1` au moins un problème critique, `2` domaine invalide. Cela permet un usage en intégration continue.
+Exit code: `0` no critical issue, `1` at least one critical issue, `2` invalid domain. This makes it usable in continuous integration.
 
-## Utilisation comme bibliothèque
+## Use as a library
 
 ```python
 from mailauth_check import analyze
@@ -40,7 +40,7 @@ from mailauth_check import analyze
 for check in analyze("example.com"):
     print(check.name, check.record)
     for finding in check.findings:
-        print(" ", finding.severity, finding.message)
+        print("  ", finding.severity, finding.message)
 ```
 
 ## Tests
@@ -49,11 +49,11 @@ for check in analyze("example.com"):
 python -m unittest discover -s tests
 ```
 
-Les tests utilisent un résolveur DNS factice et ne nécessitent aucun accès réseau.
+The tests use a fake DNS resolver and need no network access.
 
-## Usage responsable
+## Responsible use
 
-N'analysez que des domaines dont vous êtes responsable ou que vous avez le droit d'auditer. Les enregistrements lus sont publics, mais les résultats peuvent révéler des faiblesses exploitables pour l'usurpation d'identité.
+Only analyse domains you are responsible for or are authorised to audit. The records read are public, but the results can reveal weaknesses that could be exploited for spoofing.
 
 ## Licence
 
